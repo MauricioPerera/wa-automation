@@ -316,12 +316,24 @@ GET /media?chatId=5491234567890%40c.us&msgId=true_5491234567890%40c.us_ABCD1234
 }
 ```
 
-Si el adjunto no está en memoria de WhatsApp Web (mensaje antiguo no cargado): `{ "ok": false, "reason": "not_cached" }`.
-Si supera `WA_MEDIA_MAX_SIZE`: HTTP 413.
+**Respuestas de error:**
+
+| Caso | HTTP | Body |
+|---|---|---|
+| Adjunto disponible | 200 | `{ "ok": true, "data": "data:...", ... }` |
+| `mediaKey` expirada (mensaje viejo) | 422 | `{ "error": "media_not_available", "reason": "mediakey_expired" }` |
+| Descarga fallida (error de red) | 422 | `{ "error": "media_not_available", "reason": "download_failed" }` |
+| Archivo supera `WA_MEDIA_MAX_SIZE` | 413 | `{ "error": "File too large: N bytes" }` |
+
+> **Limitación importante — `mediaKey` y mensajes viejos**
+>
+> WhatsApp cifra los adjuntos en sus servidores. La clave de descifrado (`mediaKey`) solo existe en memoria mientras el mensaje es reciente. Para mensajes anteriores al arranque de la API, la `mediaKey` ya no está disponible y el archivo no puede descargarse.
+>
+> **El flujo funciona únicamente para mensajes recibidos mientras la API está corriendo.** Para esos mensajes, la `mediaKey` está en memoria, `downloadMedia()` descarga y descifra el archivo, y el blob queda disponible.
 
 ### Adjuntos en el webhook
 
-Cuando `WA_MEDIA_IN_WEBHOOK=true`, el payload incluye `media.base64` para imagen, audio, voz, video, documento y sticker.
+Cuando `WA_MEDIA_IN_WEBHOOK=true`, el payload incluye `media.base64` para imagen, audio, voz, video, documento y sticker. Solo aplica a mensajes recibidos en tiempo real (misma restricción de `mediaKey`).
 
 Tipos de mensaje soportados:
 
@@ -367,9 +379,18 @@ Payload con adjunto:
 | `WA_MEDIA_IN_WEBHOOK` | `false` | `true` para incluir base64 del adjunto en el webhook |
 | `WA_MEDIA_MAX_SIZE` | `10485760` | Tamaño máximo en bytes (10 MB); adjuntos mayores se omiten |
 
+### Cómo probar la descarga de media
+
+1. Iniciar la API: `npm run api`
+2. Configurar `WA_MEDIA_IN_WEBHOOK=true` en `.env`
+3. Enviar (o recibir) una imagen o nota de voz **mientras la API está corriendo**
+4. El webhook recibirá el payload con `message.media.base64` listo para usar
+
+Para pruebas puntuales sin webhook, usar `GET /media` con el `msgId` del mensaje reciente que aparece en el log de la API.
+
 ### Ejemplo: transcribir nota de voz con Whisper
 
-En n8n, al recibir un mensaje `type: "ptt"`:
+En n8n, al recibir un mensaje `type: "ptt"` en tiempo real:
 1. Nodo **Webhook** recibe el evento con `media.base64`
 2. Nodo **HTTP Request** → POST a Whisper API con el audio en base64
 3. Nodo **Respond to Webhook** → `{ "reply": "<transcripción>" }`

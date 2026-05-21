@@ -6,6 +6,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.3.1] — 2026-05-20
+
+### Fixed
+- **`lib/wa.js`** — `downloadMedia()` usaba `mediaData.blob` (siempre `undefined`); corregido a `mediaData.mediaBlob` (getter MobX real, descubierto inspeccionando el prototipo del objeto)
+- **`lib/wa.js`** — `msg.downloadMedia()` se llamaba sin parámetros; ahora se llama con `{ downloadEvenIfExpensive: true, isUserInitiated: true }` para eludir los filtros internos de WhatsApp (conexión cara, mensajes no confiables)
+- **`lib/wa.js`** — Conversión del blob usa `WAWebMediaUtils.convertToDataURI` cuando está disponible (más rápido que `FileReader`); `FileReader` como fallback
+- **`lib/wa.js`** — Respuesta de error distingue `mediakey_expired` (mensaje viejo sin clave de descifrado en memoria) de `download_failed` (error de red u otro), reemplazando el genérico `not_cached`
+- **`README.md`** — Documentada la limitación de `mediaKey`: los adjuntos solo son descargables para mensajes recibidos **mientras la API está corriendo**; los mensajes anteriores al arranque tienen la clave expirada y no pueden recuperarse
+
+### Notes
+- La `mediaKey` es la clave de descifrado AES del adjunto. WhatsApp la mantiene en memoria del cliente solo mientras el mensaje es reciente. Es parte del diseño E2E: sin la clave, el archivo cifrado en los servidores de Meta es irrecuperable desde el cliente, sin importar el módulo interno que se use.
+
+---
+
 ## [1.3.0] — 2026-05-20
 
 ### Added
