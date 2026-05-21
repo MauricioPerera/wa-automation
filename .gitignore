@@ -1,6 +1,9 @@
 # Configuración local (generada por setup.ps1, contiene rutas del sistema)
 wa.config.json
 
+# Base de datos local de contactos (se genera al correr wa-api.js)
+data/
+
 # Variables de entorno (contiene API keys y configuración sensible)
 .env
 

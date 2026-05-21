@@ -3,10 +3,14 @@
  * wa-api.js — API HTTP local para WhatsApp Desktop via CDP.
  *
  * Endpoints:
- *   GET  /status        → estado del servidor
- *   GET  /chats         → lista de chats
- *   GET  /chats/:id     → un chat por chatId
- *   POST /messages      → enviar mensaje { to, text }
+ *   GET  /status              → estado del servidor
+ *   GET  /chats               → lista de chats en vivo (WhatsApp)
+ *   GET  /chats/:id           → un chat en vivo por chatId
+ *   POST /messages            → enviar mensaje { to, text }
+ *   GET  /contacts            → contactos persistidos en DB (?name=&isGroup=&tag=)
+ *   GET  /contacts/:chatId    → un contacto por chatId
+ *   PATCH /contacts/:chatId   → actualizar tags / metadata / notes
+ *   POST /contacts/sync       → forzar re-sync completo con WhatsApp
  *
  * Webhook saliente (WA_WEBHOOK_URL):
  *   POST → { event, chat, message }
@@ -23,6 +27,7 @@ loadEnv();
 const http = require('http');
 const { connectToWhatsApp }                                        = require('./lib/cdp');
 const { waitForModules, getChats, sendText, findChat, sendTyping } = require('./lib/wa');
+const { contacts, upsertContact, syncChats }                       = require('./lib/db');
 
 // ── Configuración ──────────────────────────────────────────────────────────────
 const CFG = {
@@ -77,8 +82,9 @@ function isAuthorized(req) {
 async function router(req, res, cdp) {
     if (!isAuthorized(req)) return jsonRes(res, 401, { error: 'Unauthorized' });
 
-    const { pathname } = new URL(req.url, 'http://localhost');
-    const method = req.method;
+    const url      = new URL(req.url, 'http://localhost');
+    const pathname = url.pathname;
+    const method   = req.method;
 
     // GET /status
     if (method === 'GET' && pathname === '/status') {
@@ -128,6 +134,66 @@ async function router(req, res, cdp) {
         await sendText(cdp, chat.chatId, text);
         log('OUT', `→ ${chat.chatName}: ${String(text).substring(0, 80)}`);
         return jsonRes(res, 200, { ok: true, chatId: chat.chatId, chatName: chat.chatName });
+    }
+
+    // GET /contacts  — consulta la DB local (?name=&isGroup=true|false&tag=)
+    if (method === 'GET' && pathname === '/contacts') {
+        const name    = url.searchParams.get('name');
+        const isGroup = url.searchParams.get('isGroup');
+        const tag     = url.searchParams.get('tag');
+
+        let filter = {};
+        if (isGroup !== null) filter.isGroup = isGroup === 'true';
+        if (tag)              filter.tags    = { $contains: tag };
+
+        let results = contacts.find(filter).sort({ chatName: 1 }).toArray();
+
+        if (name) {
+            const q = name.toLowerCase();
+            results = results.filter(c => c.chatName?.toLowerCase().includes(q));
+        }
+
+        return jsonRes(res, 200, results);
+    }
+
+    // POST /contacts/sync  — re-sync manual con WhatsApp
+    if (method === 'POST' && pathname === '/contacts/sync') {
+        const chats = await getChats(cdp);
+        const stats = syncChats(chats);
+        log('INFO', `Sync manual: +${stats.inserted} nuevos, ${stats.updated} actualizados`);
+        return jsonRes(res, 200, { ok: true, ...stats, total: contacts.count() });
+    }
+
+    // GET /contacts/:chatId
+    if (method === 'GET' && pathname.startsWith('/contacts/')) {
+        const chatId = decodeURIComponent(pathname.slice(10));
+        const contact = contacts.findOne({ chatId });
+        if (!contact) return jsonRes(res, 404, { error: `Contact not found: ${chatId}` });
+        return jsonRes(res, 200, contact);
+    }
+
+    // PATCH /contacts/:chatId  — actualiza tags, metadata, notes
+    if (method === 'PATCH' && pathname.startsWith('/contacts/')) {
+        const chatId = decodeURIComponent(pathname.slice(10));
+        const existing = contacts.findOne({ chatId });
+        if (!existing) return jsonRes(res, 404, { error: `Contact not found: ${chatId}` });
+
+        let body;
+        try   { body = JSON.parse(await readBody(req)); }
+        catch { return jsonRes(res, 400, { error: 'Invalid JSON body' }); }
+
+        const allowed = {};
+        if (body.tags     !== undefined) allowed.tags     = body.tags;
+        if (body.metadata !== undefined) allowed.metadata = body.metadata;
+        if (body.notes    !== undefined) allowed.notes    = body.notes;
+        if (body.chatName !== undefined) allowed.chatName = body.chatName;
+
+        if (Object.keys(allowed).length === 0)
+            return jsonRes(res, 400, { error: 'No updatable fields provided: tags, metadata, notes, chatName' });
+
+        contacts.update({ chatId }, { $set: { ...allowed, updatedAt: Date.now() } });
+        require('./lib/db').db.flush();
+        return jsonRes(res, 200, contacts.findOne({ chatId }));
     }
 
     return jsonRes(res, 404, { error: `Route not found: ${method} ${pathname}` });
@@ -195,11 +261,14 @@ async function main() {
     log('INFO', 'Conectado. Esperando módulos de WhatsApp...');
     await waitForModules(cdp);
 
-    // Snapshot inicial — ignorar mensajes previos al arranque
+    // Snapshot inicial + sync de contactos a la DB
     const snapshot = await getChats(cdp);
     const lastMsgId = new Map();
     snapshot.forEach(c => { if (c.last?.id) lastMsgId.set(c.chatId, c.last.id); });
     log('INFO', `Snapshot: ${lastMsgId.size} chats indexados.`);
+
+    const syncStats = syncChats(snapshot);
+    log('INFO', `Contactos: ${contacts.count()} en DB (+${syncStats.inserted} nuevos, ${syncStats.updated} actualizados)`);
 
     // Servidor HTTP
     const server = http.createServer(async (req, res) => {
@@ -224,6 +293,7 @@ async function main() {
                 if (chat.last.fromMe) { lastMsgId.set(chat.chatId, chat.last.id); continue; }
                 if (lastMsgId.get(chat.chatId) === chat.last.id) continue;
                 lastMsgId.set(chat.chatId, chat.last.id);
+                upsertContact(chat);
                 dispatchMessage(cdp, chat, chat.last).catch(err => log('ERR', err.message));
             }
         } catch (err) { log('ERR', `Poll: ${err.message}`); }
