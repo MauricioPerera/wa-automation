@@ -1,0 +1,33 @@
+{
+  "contacts": [
+    {
+      "match": "Nombre Exacto",
+      "type": "individual",
+      "mode": "ai",
+      "systemPrompt": "Eres un asistente formal. Responde siempre en español."
+    },
+    {
+      "match": "Grupo Trabajo",
+      "type": "group",
+      "mode": "rules"
+    },
+    {
+      "match": "spam_bot",
+      "type": "any",
+      "mode": "ignore"
+    }
+  ],
+  "defaults": {
+    "individual": "ai",
+    "group": "rules"
+  },
+  "rules": [
+    { "match": "hola",    "reply": "Hola! Soy un bot automatizado. Escribe *ayuda* para ver los comandos disponibles." },
+    { "match": "ayuda",   "reply": "Comandos disponibles:\n- *hola* → saludo\n- *hora* → hora actual\n- *ping* → pong\n- *ayuda* → esta lista" },
+    { "match": "ping",    "reply": "pong 🏓" },
+    { "match": "hora",    "reply": "{{TIME}}" },
+    { "match": "fecha",   "reply": "{{DATE}}" }
+  ],
+  "defaultReply": null,
+  "ignoreContacts": []
+}

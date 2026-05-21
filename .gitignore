@@ -1,0 +1,19 @@
+# Configuración local (generada por setup.ps1, contiene rutas del sistema)
+wa.config.json
+
+# Variables de entorno (contiene API keys y configuración sensible)
+.env
+
+# Dependencias Node
+node_modules/
+
+# Logs
+*.log
+whatsapp_log.txt
+
+# ZIP de distribución
+*.zip
+
+# Caché y archivos de sistema
+.DS_Store
+Thumbs.db

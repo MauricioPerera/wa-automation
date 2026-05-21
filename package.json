@@ -1,0 +1,15 @@
+{
+  "name": "wa-automation",
+  "version": "1.0.0",
+  "description": "WhatsApp Desktop automation toolkit via CDP + WinRT",
+  "author": "",
+  "license": "MIT",
+  "engines": { "node": ">=21.0.0" },
+  "scripts": {
+    "setup":  "powershell -ExecutionPolicy Bypass -File setup.ps1",
+    "start":  "node wa-bot.js",
+    "send":   "node wa-send.js",
+    "list":   "node wa-send.js --list",
+    "listen": "powershell -ExecutionPolicy Bypass -File wa-listener.ps1"
+  }
+}
