@@ -6,6 +6,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.1.0] — 2026-05-20
+
+### Added
+- **`wa-api.js`** — servidor HTTP local (zero dependencias npm) que expone WhatsApp como API REST:
+  - `GET /status` — estado del servidor y configuración activa
+  - `GET /chats` — lista completa de chats con último mensaje
+  - `GET /chats/:id` — chat individual por chatId
+  - `POST /messages` — enviar mensaje por chatId exacto, nombre de contacto, o número de teléfono
+- **Webhook saliente** — cuando llega un mensaje, hace POST a `WA_WEBHOOK_URL` con `{ event, chat, message }`; si la respuesta incluye `{ reply }`, lo envía automáticamente con typing indicator
+- **Autenticación** via `WA_API_KEY` — soporta `x-api-key` y `Authorization: Bearer`; el webhook saliente incluye `x-webhook-key` para verificación del receptor
+- **`npm run api`** — script para iniciar el servidor API
+- Variables de entorno: `WA_API_PORT`, `WA_API_KEY`, `WA_WEBHOOK_URL`, `WA_WEBHOOK_TIMEOUT_MS`
+
+### Changed
+- `.env.example` — documentadas las nuevas variables de la API
+- `package.json` — versión 1.1.0, script `api` agregado
+- `README.md` — nueva sección "4. API HTTP" con endpoints, webhook, autenticación y ejemplo n8n
+
+---
+
 ## [1.0.0] — 2026-05-20
 
 ### Added

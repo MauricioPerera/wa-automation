@@ -177,7 +177,108 @@ Descubiertos analizando los 55 scripts de WhatsApp Web cargados en el WebView2:
 
 ---
 
-## 4. Bot automático (`wa-bot.js`)
+## 4. API HTTP (`wa-api.js`)
+
+Servidor HTTP local que expone WhatsApp como una API REST y dispara webhooks cuando llegan mensajes. Permite construir cualquier automatización desde herramientas externas (n8n, Make, Zapier, scripts propios) sin tocar el código Node.js.
+
+### Uso
+
+```powershell
+node wa-api.js
+# o
+npm run api
+```
+
+### Variables de entorno
+
+| Variable | Default | Descripción |
+|---|---|---|
+| `WA_API_PORT` | `3000` | Puerto del servidor HTTP |
+| `WA_API_KEY` | — | Si se define, requiere `x-api-key` o `Authorization: Bearer` en cada request |
+| `WA_WEBHOOK_URL` | — | URL que recibe los mensajes entrantes |
+| `WA_WEBHOOK_TIMEOUT_MS` | `5000` | Timeout de respuesta del webhook (ms) |
+| `WA_CDP_PORT` | `9222` | Puerto CDP |
+| `WA_POLL_MS` | `1000` | Intervalo de sondeo |
+| `WA_IGNORE_GROUPS` | `false` | `true` para ignorar mensajes de grupos |
+
+### Endpoints
+
+#### `GET /status`
+```json
+{ "status": "ok", "cdpPort": 9222, "webhook": "http://...", "authRequired": true }
+```
+
+#### `GET /chats`
+Devuelve todos los chats con su último mensaje.
+```json
+[
+  {
+    "chatId": "5491234567890@c.us",
+    "chatName": "Juan Pérez",
+    "isGroup": false,
+    "last": { "id": "...", "body": "hola", "type": "chat", "fromMe": false, "t": 1234567890 }
+  }
+]
+```
+
+#### `GET /chats/:chatId`
+Un chat por ID exacto (URL-encoded).
+
+#### `POST /messages`
+Envía un mensaje. El campo `to` acepta chatId exacto, nombre de contacto, o número de teléfono.
+```json
+// Request
+{ "to": "Juan Pérez", "text": "Hola!" }
+{ "to": "5491234567890@c.us", "text": "Hola!" }
+{ "to": "549XXXXXXXXXX", "text": "Hola!" }
+
+// Response
+{ "ok": true, "chatId": "5491234567890@c.us", "chatName": "Juan Pérez" }
+```
+
+### Autenticación
+
+Si `WA_API_KEY` está definida, cada request debe incluir uno de:
+```
+x-api-key: tu-clave
+Authorization: Bearer tu-clave
+```
+
+Los webhooks salientes incluyen `x-webhook-key: tu-clave` para que el receptor pueda verificar el origen.
+
+### Webhook saliente
+
+Cuando llega un mensaje, la API hace `POST WA_WEBHOOK_URL` con:
+```json
+{
+  "event": "message",
+  "chat": {
+    "chatId": "5491234567890@c.us",
+    "chatName": "Juan Pérez",
+    "isGroup": false
+  },
+  "message": {
+    "id": "...",
+    "body": "hola",
+    "type": "chat",
+    "t": 1234567890,
+    "notifyName": null
+  }
+}
+```
+
+Si la respuesta del webhook incluye `{ "reply": "texto" }`, la API lo envía automáticamente con typing indicator.
+
+### Integración con n8n
+
+1. Crear un nodo **Webhook** en n8n con método POST
+2. Copiar la URL generada en `WA_WEBHOOK_URL`
+3. Usar el nodo **Respond to Webhook** para enviar `{ "reply": "..." }`
+4. O encadenar cualquier lógica y llamar `POST /messages` al final
+
+---
+
+## 5. Bot automático (`wa-bot.js`)
 
 Bot que sondea continuamente los chats, detecta mensajes entrantes y responde automáticamente.
 
