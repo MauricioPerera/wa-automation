@@ -6,6 +6,16 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.3.2] — 2026-05-20
+
+### Notes (investigación en profundidad sobre disponibilidad de media)
+- **Mensajes enviados desde teléfono** (`fromMe: true`, enviados desde otro dispositivo): `mediaData.directPath` y `mediaData.mediaKey` son `null` en el desktop. El protocolo multi-device de WhatsApp no distribuye la clave de descifrado a los dispositivos secundarios para los propios mensajes salientes. Resultado: `mediakey_expired`, sin posibilidad de descarga.
+- **Mensajes enviados desde Desktop** (`fromMe: true`, grabados y enviados desde la misma sesión WebView2): `mediaData.mediaBlob` es un objeto truthy pero con `size: 0`. El buffer se libera de memoria inmediatamente después del envío. Resultado: `ok: true, data: "data:image/jpeg;base64,"` (blob vacío).
+- **La API filtra correctamente `fromMe: true`** — el webhook solo dispara para mensajes entrantes de otros contactos; este es el caso de uso correcto.
+- **Mensajes entrantes** (`fromMe: false`) recibidos mientras la API está activa: `directPath` y `mediaKey` están disponibles; `downloadMedia()` los descarga y devuelve el blob completo. Este es el único escenario donde la descarga funciona de forma confiable.
+
+---
+
 ## [1.3.1] — 2026-05-20
 
 ### Fixed
