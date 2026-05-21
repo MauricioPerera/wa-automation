@@ -26,7 +26,7 @@ loadEnv();
 
 const http = require('http');
 const { connectToWhatsApp }                                        = require('./lib/cdp');
-const { waitForModules, getChats, sendText, findChat, sendTyping } = require('./lib/wa');
+const { waitForModules, getChats, sendText, findChat, sendTyping, downloadMedia } = require('./lib/wa');
 const { contacts, upsertContact, syncChats }                       = require('./lib/db');
 
 // ── Configuración ──────────────────────────────────────────────────────────────
@@ -38,6 +38,8 @@ const CFG = {
     webhookUrl:        process.env.WA_WEBHOOK_URL         ?? '',
     webhookTimeoutMs: +(process.env.WA_WEBHOOK_TIMEOUT_MS ?? 5000),
     ignoreGroups:      process.env.WA_IGNORE_GROUPS === 'true',
+    mediaInWebhook:    process.env.WA_MEDIA_IN_WEBHOOK === 'true',
+    mediaMaxBytes:    +(process.env.WA_MEDIA_MAX_SIZE   ?? 10_485_760), // 10 MB default
 };
 
 // ── Logger ─────────────────────────────────────────────────────────────────────
@@ -196,28 +198,76 @@ async function router(req, res, cdp) {
         return jsonRes(res, 200, contacts.findOne({ chatId }));
     }
 
+    // GET /media?chatId=...&msgId=...  — descarga adjunto como base64
+    if (method === 'GET' && pathname === '/media') {
+        const chatId = url.searchParams.get('chatId');
+        const msgId  = url.searchParams.get('msgId');
+        if (!chatId || !msgId)
+            return jsonRes(res, 400, { error: 'Required query params: chatId, msgId' });
+
+        const result = await downloadMedia(cdp, chatId, msgId);
+        if (!result.ok)
+            return jsonRes(res, 422, { error: 'media_not_available', reason: result.reason, type: result.type });
+
+        if (result.size > CFG.mediaMaxBytes)
+            return jsonRes(res, 413, { error: `File too large: ${result.size} bytes (max ${CFG.mediaMaxBytes})` });
+
+        return jsonRes(res, 200, result);
+    }
+
     return jsonRes(res, 404, { error: `Route not found: ${method} ${pathname}` });
 }
 
 // ── Webhook dispatcher ─────────────────────────────────────────────────────────
+// Tipos que no tienen contenido útil para automatizaciones
+const SKIP_TYPES = new Set(['notification', 'e2e_notification', 'gp2', 'revoked', 'protocol']);
+
+// Tipos que tienen adjunto binario descargable
+const MEDIA_TYPES = new Set(['image', 'audio', 'ptt', 'video', 'document', 'sticker']);
+
 async function dispatchMessage(cdp, chat, msg) {
     if (chat.isGroup && CFG.ignoreGroups) return;
-    if (msg.type !== 'chat' || !msg.body?.trim()) return;
+    if (SKIP_TYPES.has(msg.type)) return;
+    if (!msg.body?.trim() && !MEDIA_TYPES.has(msg.type)) return;
 
     const who = msg.notifyName ? `${chat.chatName} (${msg.notifyName})` : chat.chatName;
-    log('IN', `${C.bold}${who}${C.reset}: ${msg.body}`);
+    const label = msg.type !== 'chat' ? ` [${msg.type}]` : '';
+    log('IN', `${C.bold}${who}${C.reset}${label}: ${msg.caption || msg.body || msg.filename || ''}`);
 
     if (!CFG.webhookUrl) return;
+
+    // Para adjuntos: intentar descarga si WA_MEDIA_IN_WEBHOOK=true
+    let mediaPayload = null;
+    if (CFG.mediaInWebhook && MEDIA_TYPES.has(msg.type)) {
+        try {
+            const dl = await downloadMedia(cdp, chat.chatId, msg.id);
+            if (dl.ok && dl.size <= CFG.mediaMaxBytes) {
+                mediaPayload = { base64: dl.data, mimetype: dl.mimetype, size: dl.size };
+            } else if (!dl.ok) {
+                log('WARN', `Media no disponible para descarga: ${dl.reason}`);
+            } else {
+                log('WARN', `Adjunto omitido del webhook: ${dl.size} bytes supera el límite`);
+            }
+        } catch (err) {
+            log('WARN', `downloadMedia: ${err.message}`);
+        }
+    }
 
     const payload = JSON.stringify({
         event:   'message',
         chat:    { chatId: chat.chatId, chatName: chat.chatName, isGroup: chat.isGroup },
         message: {
             id:         msg.id,
-            body:       msg.body,
             type:       msg.type,
+            body:       msg.body       ?? null,
+            caption:    msg.caption    ?? null,
             t:          msg.t,
             notifyName: msg.notifyName ?? null,
+            mimetype:   msg.mimetype   ?? null,
+            filename:   msg.filename   ?? null,
+            duration:   msg.duration   ?? null,
+            size:       msg.size       ?? null,
+            ...(mediaPayload ? { media: mediaPayload } : {}),
         },
     });
 

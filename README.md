@@ -298,6 +298,102 @@ Fuerza una re-sincronización completa de todos los chats de WhatsApp con la bas
 { "ok": true, "inserted": 5, "updated": 557, "total": 562 }
 ```
 
+#### `GET /media?chatId=&msgId=`
+Descarga el adjunto de un mensaje y lo devuelve como data URL base64. Útil para pasar imágenes a una API de visión o audio a transcripción sin configurar `WA_MEDIA_IN_WEBHOOK`.
+
+```
+GET /media?chatId=5491234567890%40c.us&msgId=true_5491234567890%40c.us_ABCD1234
+```
+
+```json
+{
+  "ok": true,
+  "data": "data:image/jpeg;base64,/9j/4AAQSkZJRgAB...",
+  "mimetype": "image/jpeg",
+  "size": 45231,
+  "type": "image",
+  "filename": null
+}
+```
+
+Si el adjunto no está en memoria de WhatsApp Web (mensaje antiguo no cargado): `{ "ok": false, "reason": "not_cached" }`.
+Si supera `WA_MEDIA_MAX_SIZE`: HTTP 413.
+
+### Adjuntos en el webhook
+
+Cuando `WA_MEDIA_IN_WEBHOOK=true`, el payload incluye `media.base64` para imagen, audio, voz, video, documento y sticker.
+
+Tipos de mensaje soportados:
+
+| `type` | Descripción |
+|---|---|
+| `chat` | Texto |
+| `image` | Foto |
+| `audio` | Audio |
+| `ptt` | Nota de voz (push-to-talk) |
+| `video` | Video |
+| `document` | Documento (PDF, DOCX, etc.) |
+| `sticker` | Sticker |
+
+Payload con adjunto:
+```json
+{
+  "event": "message",
+  "chat": { "chatId": "...", "chatName": "Juan", "isGroup": false },
+  "message": {
+    "id": "...",
+    "type": "image",
+    "body": "",
+    "caption": "mirá esto",
+    "t": 1748000000,
+    "notifyName": null,
+    "mimetype": "image/jpeg",
+    "filename": null,
+    "duration": null,
+    "size": 45231,
+    "media": {
+      "base64": "data:image/jpeg;base64,/9j/4AAQ...",
+      "mimetype": "image/jpeg",
+      "size": 45231
+    }
+  }
+}
+```
+
+### Variables de entorno para media
+
+| Variable | Default | Descripción |
+|---|---|---|
+| `WA_MEDIA_IN_WEBHOOK` | `false` | `true` para incluir base64 del adjunto en el webhook |
+| `WA_MEDIA_MAX_SIZE` | `10485760` | Tamaño máximo en bytes (10 MB); adjuntos mayores se omiten |
+
+### Ejemplo: transcribir nota de voz con Whisper
+
+En n8n, al recibir un mensaje `type: "ptt"`:
+1. Nodo **Webhook** recibe el evento con `media.base64`
+2. Nodo **HTTP Request** → POST a Whisper API con el audio en base64
+3. Nodo **Respond to Webhook** → `{ "reply": "<transcripción>" }`
+
+### Ejemplo: leer imagen con Claude
+
+```javascript
+// En tu webhook receiver:
+if (message.type === 'image' && message.media?.base64) {
+  const response = await anthropic.messages.create({
+    model: 'claude-opus-4-7',
+    max_tokens: 1024,
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: message.media.mimetype, data: message.media.base64.split(',')[1] } },
+        { type: 'text', text: message.caption || '¿Qué hay en esta imagen?' }
+      ]
+    }]
+  });
+  return { reply: response.content[0].text };
+}
+```
+
 ### Autenticación
 
 Si `WA_API_KEY` está definida, cada request debe incluir uno de:

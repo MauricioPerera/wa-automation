@@ -6,6 +6,23 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.3.0] — 2026-05-20
+
+### Added
+- **`downloadMedia(cdp, chatId, msgId)`** en `lib/wa.js` — descarga el adjunto de un mensaje y lo devuelve como data URL base64; intenta `msg.downloadMedia()` si el blob no está en memoria
+- **`GET /media?chatId=&msgId=`** — endpoint para descarga de adjuntos bajo demanda; devuelve `{ ok, data, mimetype, size, type, filename }`
+- **`WA_MEDIA_IN_WEBHOOK=true`** — cuando está activo, incluye `media.base64` en el payload del webhook para imagen, audio, ptt, video, documento y sticker; respeta `WA_MEDIA_MAX_SIZE`
+- **`WA_MEDIA_MAX_SIZE`** — límite de tamaño de adjunto (default 10 MB); archivos mayores se omiten del webhook y devuelven 413 en `/media`
+- **Campos de media en todos los mensajes**: `mimetype`, `filename`, `caption`, `duration`, `size` ahora incluidos en el payload del webhook y en `getChats()`
+- **Soporte de todos los tipos de mensaje** en el webhook: `image`, `audio`, `ptt`, `video`, `document`, `sticker`, además de `chat`; se filtran solo los tipos de sistema (`notification`, `e2e_notification`, `revoked`, etc.)
+
+### Changed
+- `lib/wa.js` — `getChats()` expone `mimetype`, `filename`, `caption`, `duration`, `size` en `last`
+- `wa-api.js` — `dispatchMessage()` ya no filtra por `type === 'chat'`; log incluye tipo y caption/filename cuando aplica
+- `.env.example` — documentadas `WA_MEDIA_IN_WEBHOOK` y `WA_MEDIA_MAX_SIZE`
+
+---
+
 ## [1.2.0] — 2026-05-20
 
 ### Added
