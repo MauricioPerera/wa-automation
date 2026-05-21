@@ -6,6 +6,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.2.0] — 2026-05-20
+
+### Added
+- **`lib/js-doc-store.js`** — base de datos de documentos embebida (vendored desde [js-doc-store](https://github.com/MauricioPerera/js-doc-store)), zero dependencias npm, índices hash/sorted, queries estilo MongoDB
+- **`lib/db.js`** — inicialización del DocStore, colección `contacts` con índice único sobre `chatId`, funciones `upsertContact()` y `syncChats()`
+- **`data/`** — directorio de persistencia generado en runtime (ignorado por git)
+- **Sincronización automática de contactos**: al arrancar, `wa-api.js` sincroniza todos los chats de WhatsApp a la DB local; durante el polling, cada mensaje nuevo hace upsert del contacto
+- **Nuevos endpoints en `wa-api.js`**:
+  - `GET /contacts` — contactos persistidos con filtros `?name=`, `?isGroup=`, `?tag=`
+  - `GET /contacts/:chatId` — un contacto por chatId (URL-encoded)
+  - `PATCH /contacts/:chatId` — actualiza `tags`, `metadata`, `notes`, `chatName`
+  - `POST /contacts/sync` — re-sincronización manual completa con WhatsApp
+- **Esquema de contacto**: `chatId`, `chatName`, `isGroup`, `firstSeenAt`, `updatedAt`, `lastSeen`, `lastMessageBody`, `tags[]`, `metadata{}`, `notes`
+
+### Changed
+- `README.md` — tabla de archivos actualizada; sección "4. API HTTP" expandida con todos los endpoints de `/contacts`, esquema del documento, ejemplos de filtros y descripción de campos editables vs. sincronizados
+- `.gitignore` — excluye `data/`
+
+---
+
 ## [1.1.0] — 2026-05-20
 
 ### Added

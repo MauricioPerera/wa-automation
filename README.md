@@ -27,11 +27,17 @@ Herramientas externas:
 
 | Archivo | Descripción |
 |---|---|
-| `wa-listener.ps1` | Captura notificaciones entrantes de WhatsApp (solo lectura, no requiere CDP) |
+| `wa-api.js` | Servidor HTTP REST + webhooks (punto de entrada principal) |
+| `wa-bot.js` | Bot autónomo de respuesta automática (alternativa a la API) |
+| `wa-send.js` | Envía mensajes individuales por nombre o número (CLI) |
+| `wa-listener.ps1` | Captura notificaciones entrantes via WinRT (no requiere CDP) |
 | `wa-cdp-start.ps1` | Relanza WhatsApp con el puerto CDP 9222 habilitado |
-| `wa-send.js` | Envía mensajes individuales por nombre o número |
-| `wa-bot.js` | Bot que responde automáticamente a mensajes entrantes |
-| `wa-bot-rules.json` | Reglas de respuesta para el modo `rules` del bot |
+| `wa-bot-rules.json` | Reglas de respuesta y routing del bot |
+| `lib/cdp.js` | Cliente CDP sobre WebSocket nativo |
+| `lib/wa.js` | Wrappers sobre módulos internos `WAWeb*` con auto-discovery |
+| `lib/db.js` | Inicialización del DocStore y operaciones de contactos |
+| `lib/js-doc-store.js` | Base de datos de documentos embebida (vendored, zero deps) |
+| `data/` | Base de datos local de contactos (generada en runtime, no versionada) |
 
 ---
 
@@ -209,7 +215,7 @@ npm run api
 ```
 
 #### `GET /chats`
-Devuelve todos los chats con su último mensaje.
+Lista de chats en vivo desde WhatsApp (refleja el estado actual de la app).
 ```json
 [
   {
@@ -222,7 +228,7 @@ Devuelve todos los chats con su último mensaje.
 ```
 
 #### `GET /chats/:chatId`
-Un chat por ID exacto (URL-encoded).
+Un chat en vivo por ID exacto (URL-encoded).
 
 #### `POST /messages`
 Envía un mensaje. El campo `to` acepta chatId exacto, nombre de contacto, o número de teléfono.
@@ -234,6 +240,62 @@ Envía un mensaje. El campo `to` acepta chatId exacto, nombre de contacto, o nú
 
 // Response
 { "ok": true, "chatId": "5491234567890@c.us", "chatName": "Juan Pérez" }
+```
+
+#### `GET /contacts`
+Contactos persistidos en la base de datos local. Se sincronizan al arrancar y se actualizan con cada mensaje entrante. Soporta filtros por query string.
+
+```
+GET /contacts                     → todos los contactos (ordenados por nombre)
+GET /contacts?name=juan           → búsqueda parcial por nombre (case-insensitive)
+GET /contacts?isGroup=true        → solo grupos
+GET /contacts?isGroup=false       → solo individuales
+GET /contacts?tag=vip             → filtrar por tag
+```
+
+Esquema de un contacto:
+```json
+{
+  "_id": "mperu1lt-wduuya-3",
+  "chatId": "5491234567890@c.us",
+  "chatName": "Juan Pérez",
+  "isGroup": false,
+  "firstSeenAt": 1748000000000,
+  "updatedAt": 1748000000000,
+  "lastSeen": 1748000000,
+  "lastMessageBody": "hola",
+  "tags": ["vip", "cliente"],
+  "metadata": { "priority": "high" },
+  "notes": "Contacto preferencial"
+}
+```
+
+#### `GET /contacts/:chatId`
+Un contacto por `chatId` (URL-encoded: `@` → `%40`).
+```
+GET /contacts/5491234567890%40c.us
+```
+
+#### `PATCH /contacts/:chatId`
+Actualiza campos personalizables de un contacto. Los campos `chatId`, `chatName`, `isGroup`, `firstSeenAt`, `lastSeen` y `lastMessageBody` se mantienen sincronizados con WhatsApp y no deben modificarse manualmente.
+
+```json
+// Request — todos los campos son opcionales
+{
+  "tags":     ["vip", "cliente"],
+  "metadata": { "crm_id": "C-001", "priority": "high" },
+  "notes":    "Llamar los martes",
+  "chatName": "Juan (alias)"
+}
+
+// Response — contacto actualizado completo
+{ "_id": "...", "chatId": "...", "tags": ["vip", "cliente"], ... }
+```
+
+#### `POST /contacts/sync`
+Fuerza una re-sincronización completa de todos los chats de WhatsApp con la base de datos local. Útil después de agregar nuevos contactos o grupos.
+```json
+{ "ok": true, "inserted": 5, "updated": 557, "total": 562 }
 ```
 
 ### Autenticación
