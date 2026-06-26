@@ -76,12 +76,14 @@ function readBody(req) {
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
-// Comparación timing-safe de strings (longitudes distintas → false).
+// Comparación timing-safe de strings. Se hashea a SHA-256 (longitud fija)
+// antes de comparar para no filtrar la longitud del secreto vía timing.
 function safeEqual(a, b) {
-    const ba = Buffer.from(String(a));
-    const bb = Buffer.from(String(b));
-    if (ba.length !== bb.length || ba.length === 0) return false;
-    return crypto.timingSafeEqual(ba, bb);
+    const sa = String(a), sb = String(b);
+    if (sa.length === 0 || sb.length === 0) return false;
+    const ha = crypto.createHash('sha256').update(sa).digest();
+    const hb = crypto.createHash('sha256').update(sb).digest();
+    return crypto.timingSafeEqual(ha, hb);
 }
 
 function isAuthorized(req) {

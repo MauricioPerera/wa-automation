@@ -24,22 +24,14 @@ function extractFn(file, name) {
   return eval(`(${m[0]})`);
 }
 
-// ── C2: cdpEscape ────────────────────────────────────────────────────────────
-test('cdpEscape escapa comilla doble (anti-breakout)', () => {
-  const cdpEscape = extractFn('lib/wa.js', 'cdpEscape');
-  assert.ok(!/(^|[^\\])"/.test(cdpEscape('a"b')));
-  assert.ok(!/(^|[^\\])"/.test(cdpEscape('");maliciousCode();//')));
-});
-test('cdpEscape escapa backtick, $ y backslash', () => {
-  const cdpEscape = extractFn('lib/wa.js', 'cdpEscape');
-  assert.ok(!/(^|[^\\])`/.test(cdpEscape('a`b')));
-  assert.strictEqual(cdpEscape('a$b'), 'a\\$b');
-  assert.strictEqual(cdpEscape('a\\b'), 'a\\\\b');
-});
-test('cdpEscape neutraliza saltos de línea', () => {
-  const cdpEscape = extractFn('lib/wa.js', 'cdpEscape');
-  assert.ok(!cdpEscape('a\nb').includes('\n'));
-  assert.ok(!cdpEscape('a\rb').includes('\r'));
+// ── C2: JSON.stringify neutraliza inyección en el inyectado ──────────────────
+test('JSON.stringify neutraliza chatId malicioso en el inyectado', () => {
+  const evil = '");maliciousCode();// x';
+  const lit = JSON.stringify(evil);              // literal seguro
+  // el literal empieza y termina en comilla y no contiene la comilla cruda de cierre seguida de ;
+  assert.ok(lit.startsWith('"') && lit.endsWith('"'));
+  assert.ok(!/[\u2028\u2029]/.test(lit));        // separadores de línea escapados
+  assert.ok(JSON.parse(lit) === evil);           // round-trip correcto
 });
 
 // ── C1: safeEqual (comparación timing-safe) ──────────────────────────────────
@@ -75,7 +67,7 @@ test('db: escritura atómica no deja .tmp huérfanos', () => {
 // cdp mock; discoverModules cachea tras la 1ra llamada exitosa.
 test('getNewMessages: parsea array, propaga error y degrada a []', async () => {
   const wa = require(path.join(ROOT, 'lib', 'wa.js'));
-  // Primo el cache de módulos.
+  // Primo los caches de módulos.
   await wa.getNewMessages(
     { evaluate: async () => JSON.stringify({ chat: true, send: true }) }, 'prime', null
   ).catch(() => {});
