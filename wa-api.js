@@ -24,10 +24,11 @@
 
 loadEnv();
 
-const http = require('http');
+const http   = require('http');
+const crypto = require('crypto');
 const { connectToWhatsApp }                                        = require('./lib/cdp');
-const { waitForModules, getChats, sendText, findChat, sendTyping, downloadMedia } = require('./lib/wa');
-const { contacts, upsertContact, syncChats }                       = require('./lib/db');
+const { waitForModules, getChats, getNewMessages, sendText, findChat, sendTyping, downloadMedia } = require('./lib/wa');
+const { contacts, upsertContact, syncChats, loadLastMsgIds, setLastMsgId } = require('./lib/db');
 
 // ── Configuración ──────────────────────────────────────────────────────────────
 const CFG = {
@@ -73,11 +74,25 @@ function readBody(req) {
     });
 }
 
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+// Comparación timing-safe de strings. Se hashea a SHA-256 (longitud fija)
+// antes de comparar para no filtrar la longitud del secreto vía timing.
+function safeEqual(a, b) {
+    const sa = String(a), sb = String(b);
+    if (sa.length === 0 || sb.length === 0) return false;
+    const ha = crypto.createHash('sha256').update(sa).digest();
+    const hb = crypto.createHash('sha256').update(sb).digest();
+    return crypto.timingSafeEqual(ha, hb);
+}
+
 function isAuthorized(req) {
-    if (!CFG.apiKey) return true;
-    const auth = req.headers['authorization'] ?? '';
-    const key  = req.headers['x-api-key']    ?? '';
-    return auth === `Bearer ${CFG.apiKey}` || key === CFG.apiKey;
+    const remote = req.socket.remoteAddress;
+    if (!CFG.apiKey) return LOOPBACK.has(remote);
+    const auth   = req.headers['authorization'] ?? '';
+    const key    = req.headers['x-api-key']     ?? '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    return safeEqual(bearer, CFG.apiKey) || safeEqual(key, CFG.apiKey);
 }
 
 // ── Router ─────────────────────────────────────────────────────────────────────
@@ -313,8 +328,8 @@ async function main() {
 
     // Snapshot inicial + sync de contactos a la DB
     const snapshot = await getChats(cdp);
-    const lastMsgId = new Map();
-    snapshot.forEach(c => { if (c.last?.id) lastMsgId.set(c.chatId, c.last.id); });
+    const lastMsgId = loadLastMsgIds();
+    snapshot.forEach(c => { if (c.last?.id && !lastMsgId.has(c.chatId)) lastMsgId.set(c.chatId, c.last.id); });
     log('INFO', `Snapshot: ${lastMsgId.size} chats indexados.`);
 
     const syncStats = syncChats(snapshot);
@@ -326,8 +341,8 @@ async function main() {
         catch (err) { jsonRes(res, 500, { error: err.message }); }
     });
 
-    server.listen(CFG.port, () => {
-        log('INFO', `${C.bold}API activa${C.reset} → http://localhost:${CFG.port}`);
+    server.listen(CFG.port, '127.0.0.1', () => {
+        log('INFO', `${C.bold}API activa${C.reset} → http://127.0.0.1:${CFG.port}`);
         if (CFG.apiKey)      log('INFO', 'Auth: x-api-key / Bearer activado');
         if (CFG.webhookUrl)  log('INFO', `Webhook saliente → ${CFG.webhookUrl}`);
         else                 log('WARN', 'WA_WEBHOOK_URL no configurado — mensajes entrantes solo se loguean');
@@ -340,11 +355,23 @@ async function main() {
             const chats = await getChats(cdp);
             for (const chat of chats) {
                 if (!chat.last) continue;
-                if (chat.last.fromMe) { lastMsgId.set(chat.chatId, chat.last.id); continue; }
                 if (lastMsgId.get(chat.chatId) === chat.last.id) continue;
-                lastMsgId.set(chat.chatId, chat.last.id);
-                upsertContact(chat);
-                dispatchMessage(cdp, chat, chat.last).catch(err => log('ERR', err.message));
+
+                const nuevos = await getNewMessages(cdp, chat.chatId, lastMsgId.get(chat.chatId));
+                if (nuevos.length === 0) { lastMsgId.set(chat.chatId, chat.last.id); setLastMsgId(chat.chatId, chat.last.id); continue; }
+
+                let upserted = false;
+                for (const msg of nuevos) {
+                    if (msg.fromMe) continue;
+                    if (!upserted) { upsertContact(chat); upserted = true; }
+                    dispatchMessage(cdp, chat, msg).catch(err => log('ERR', err.message));
+                }
+
+                // Avanzar al último mensaje realmente leído (no a chat.last del
+                // snapshot previo): evita re-dispatch si llegó un msg entre llamadas.
+                const lastSeen = nuevos[nuevos.length - 1].id ?? chat.last.id;
+                lastMsgId.set(chat.chatId, lastSeen);
+                setLastMsgId(chat.chatId, lastSeen);
             }
         } catch (err) { log('ERR', `Poll: ${err.message}`); }
 
