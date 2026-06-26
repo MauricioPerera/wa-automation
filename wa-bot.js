@@ -18,7 +18,8 @@ loadEnv();
 const fs   = require('fs');
 const path = require('path');
 const { connectToWhatsApp }                          = require('./lib/cdp');
-const { waitForModules, getChats, sendText, sendTyping } = require('./lib/wa');
+const { waitForModules, getChats, getNewMessages, sendText, sendTyping } = require('./lib/wa');
+const { loadLastMsgIds, setLastMsgId }               = require('./lib/db');
 
 // ── Configuración ──────────────────────────────────────────────────────────────
 const CFG = {
@@ -148,7 +149,8 @@ class Bot {
 
         // Snapshot inicial — no responder mensajes viejos
         const chats = await getChats(this.cdp);
-        chats.forEach(c => { if (c.last?.id) this.lastMsgId.set(c.chatId, c.last.id); });
+        this.lastMsgId = loadLastMsgIds();
+        chats.forEach(c => { if (c.last?.id && !this.lastMsgId.has(c.chatId)) this.lastMsgId.set(c.chatId, c.last.id); });
         log('INFO', `Snapshot: ${this.lastMsgId.size} chats indexados.`);
 
         log('INFO', `${C.bold}Bot activo${C.reset} | modo: ${C.bold}${CFG.mode}${C.reset} | poll: ${CFG.pollMs}ms | grupos: ${CFG.ignoreGroups ? 'ignorados' : 'activos'}`);
@@ -169,11 +171,21 @@ class Bot {
 
         for (const chat of chats) {
             if (!chat.last) continue;
-            if (chat.last.fromMe) { this.lastMsgId.set(chat.chatId, chat.last.id); continue; }
             if (this.lastMsgId.get(chat.chatId) === chat.last.id) continue;
 
-            this.lastMsgId.set(chat.chatId, chat.last.id);
-            this.handleMessage(chat, chat.last).catch(err => log('ERR', err.message));
+            const nuevos = await getNewMessages(this.cdp, chat.chatId, this.lastMsgId.get(chat.chatId));
+            if (nuevos.length === 0) { this.lastMsgId.set(chat.chatId, chat.last.id); setLastMsgId(chat.chatId, chat.last.id); continue; }
+
+            for (const msg of nuevos) {
+                if (msg.fromMe) continue;
+                this.handleMessage(chat, msg).catch(err => log('ERR', err.message));
+            }
+
+            // Avanzar al último mensaje realmente leído (no a chat.last del
+            // snapshot previo): evita re-dispatch si llegó un msg entre llamadas.
+            const lastSeen = nuevos[nuevos.length - 1].id ?? chat.last.id;
+            this.lastMsgId.set(chat.chatId, lastSeen);
+            setLastMsgId(chat.chatId, lastSeen);
         }
     }
 

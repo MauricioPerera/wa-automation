@@ -11,6 +11,7 @@
     "start":  "node wa-bot.js",
     "send":   "node wa-send.js",
     "list":   "node wa-send.js --list",
-    "listen": "powershell -ExecutionPolicy Bypass -File wa-listener.ps1"
+    "listen": "powershell -ExecutionPolicy Bypass -File wa-listener.ps1",
+    "test":   "node --test"
   }
 }
